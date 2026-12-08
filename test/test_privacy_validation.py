@@ -66,6 +66,37 @@ class PrivacyValidationTests(unittest.TestCase):
         self.assertEqual(result["overall_action"], "BLOCK")
         self.assertTrue(any(f["type"] == "sensitive_data_detected" for f in result["findings"]))
 
+    def test_detection_methods_configuration_is_enforced(self):
+        config = {
+            "privacy_validation": {
+                "detection": {"minimum_detection_confidence": 0.85},
+                "sensitive_categories": {
+                    "contact_information": {
+                        "enabled": True,
+                        "fields": ["EMAIL"],
+                        "detection_methods": ["COLUMN_NAME"],
+                    }
+                },
+            }
+        }
+        detector = PIIDetector(config)
+        self.assertIsNotNone(detector.detect_column("email_address"))
+        self.assertEqual(detector.detect_value("person@example.test"), [])
+
+    def test_content_detection_can_be_disabled_without_disabling_header_detection(self):
+        privacy = dict(self.configs["privacy_rules"])
+        privacy["privacy_validation"] = dict(privacy["privacy_validation"])
+        privacy["privacy_validation"]["detection"] = dict(
+            privacy["privacy_validation"]["detection"]
+        )
+        privacy["privacy_validation"]["detection"]["content_based_detection"] = False
+        path = self.make_csv("Employee Name,Email Address\nSynthetic Person,person@example.test\n")
+        result = SensitiveDataDetector(privacy, self.configs["classification_rules"]).scan_file(path)
+        self.assertTrue(any(f["metadata"].get("detection_method") == "COLUMN_NAME"
+                            for f in result["findings"]))
+        self.assertFalse(any(f["metadata"].get("detection_method") == "PATTERN"
+                             for f in result["findings"]))
+
     def test_non_tabular_source_skips_privacy_content_scan(self):
         with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as stream:
             stream.write("print('synthetic')\n")

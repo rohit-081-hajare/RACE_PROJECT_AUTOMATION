@@ -1,4 +1,3 @@
-```python
 """
 RACE Project Automation
 Shared Validation Contract

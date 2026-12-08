@@ -1,28 +1,23 @@
 """
-RACE PROJECT AUTOMATION
-
-Module: Dynamic Schema Profiler
+Dynamic Schema Profiler
 JIRA: RACEBI-1301
 
-Purpose:
-    Dynamically discover incoming file structures.
+Responsibilities:
+- Worksheet discovery
+- Configurable and heuristic header detection
+- Dynamic column discovery
+- Datatype inference
+- Sample-based null analysis
+- Duplicate header detection
+- Structural profiling
 
-Scope:
-    1. Worksheet discovery
-    2. Header detection
-    3. Column discovery
-    4. Datatype inference
-    5. Null analysis
-    6. Duplicate header detection
-    7. Structural profiling
-
-Supported:
-    XLSX
-    XLS
-    CSV
+Supported formats:
+- XLSX
+- XLS
+- CSV
 
 Privacy:
-    Actual cell values are never included in the output report.
+- Raw cell values are never included in profiling reports.
 """
 
 import csv
@@ -33,14 +28,29 @@ from pathlib import Path
 from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import chain
 
 
 class SchemaProfiler:
 
-    def __init__(self, sample_size=1000, header_scan_limit=20):
+    def __init__(
+        self,
+        sample_size=1000,
+        header_scan_limit=20,
+        header_row_number=None
+    ):
+        if sample_size <= 0:
+            raise ValueError("sample_size must be positive.")
+
+        if header_scan_limit <= 0:
+            raise ValueError("header_scan_limit must be positive.")
+
+        if header_row_number is not None and header_row_number <= 0:
+            raise ValueError("header_row_number must be positive.")
 
         self.sample_size = sample_size
         self.header_scan_limit = header_scan_limit
+        self.header_row_number = header_row_number
 
     # --------------------------------------------------
     # DATATYPE DETECTION
@@ -75,10 +85,11 @@ class SchemaProfiler:
         if text.lower() in ("true", "false"):
             return "BOOLEAN"
 
-        if re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}",
-            text
-        ):
+        # Preserve identifiers containing leading zeroes.
+        if re.fullmatch(r"0\d+", text):
+            return "STRING"
+
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
             return "DATE"
 
         if re.fullmatch(
@@ -90,14 +101,12 @@ class SchemaProfiler:
         try:
             int(text)
             return "INTEGER"
-
         except ValueError:
             pass
 
         try:
             Decimal(text)
             return "DECIMAL"
-
         except InvalidOperation:
             pass
 
@@ -108,6 +117,22 @@ class SchemaProfiler:
     # --------------------------------------------------
 
     def detect_header_row(self, rows):
+
+        if self.header_row_number is not None:
+            index = self.header_row_number - 1
+
+            if index >= len(rows):
+                return None
+
+            row = rows[index]
+
+            if not any(
+                value is not None and str(value).strip()
+                for value in row
+            ):
+                return None
+
+            return index
 
         candidates = []
 
@@ -132,14 +157,11 @@ class SchemaProfiler:
             candidates.append({
                 "row_number": index + 1,
                 "non_empty": len(non_empty),
-                "text_count": text_count,
+                "text_count": text_count
             })
 
         if not candidates:
             return None
-
-        # Prefer rows containing multiple textual labels.
-        # This is a heuristic, not definitive header verification.
 
         candidates.sort(
             key=lambda item: (
@@ -151,10 +173,7 @@ class SchemaProfiler:
 
         best = candidates[0]
 
-        if best["non_empty"] < 2:
-            return None
-
-        if best["text_count"] == 0:
+        if best["non_empty"] < 2 or best["text_count"] == 0:
             return None
 
         return best["row_number"] - 1
@@ -170,7 +189,7 @@ class SchemaProfiler:
         duplicates = []
 
         counts = Counter(
-            str(value).strip().lower()
+            str(value).strip().casefold()
             for value in header_row
             if value is not None and str(value).strip()
         )
@@ -188,7 +207,7 @@ class SchemaProfiler:
             if not name:
                 name = f"__unnamed_column_{index + 1}"
 
-            key = name.lower()
+            key = name.casefold()
 
             if counts[key] > 1:
                 duplicates.append(name)
@@ -200,7 +219,7 @@ class SchemaProfiler:
 
             headers.append(name)
 
-        return headers, duplicates
+        return headers, list(dict.fromkeys(duplicates))
 
     # --------------------------------------------------
     # COLUMN PROFILING
@@ -223,7 +242,8 @@ class SchemaProfiler:
             )
 
             non_null = sum(
-                count for dtype, count in types.items()
+                count
+                for dtype, count in types.items()
                 if dtype != "NULL"
             )
 
@@ -266,31 +286,39 @@ class SchemaProfiler:
 
                 "is_empty_column": non_null == 0,
 
-                "has_mixed_datatypes": len(observed_types) > 1,
+                "has_mixed_datatypes": len(observed_types) > 1
 
             })
 
         return results
 
     # --------------------------------------------------
-    # GENERAL STRUCTURAL PROFILING
+    # STREAMING STRUCTURAL PROFILING
     # --------------------------------------------------
 
     def profile_sheet(self, sheet_name, rows):
 
-        rows = list(rows)
+        iterator = iter(rows)
 
-        if not rows:
+        # Read only the bounded header-detection window.
+        scan_rows = []
+
+        for _ in range(self.header_scan_limit):
+            try:
+                scan_rows.append(next(iterator))
+            except StopIteration:
+                break
+
+        if not scan_rows:
             return {
                 "sheet_name": sheet_name,
                 "status": "FAILED",
                 "message": "Empty worksheet."
             }
 
-        header_index = self.detect_header_row(rows)
+        header_index = self.detect_header_row(scan_rows)
 
         if header_index is None:
-
             return {
                 "sheet_name": sheet_name,
                 "status": "FAILED",
@@ -298,21 +326,30 @@ class SchemaProfiler:
             }
 
         headers, duplicates = self.normalize_headers(
-            rows[header_index]
+            scan_rows[header_index]
         )
 
-        data_rows = [
-            row
-            for row in rows[header_index + 1:]
-            if any(
+        remaining_rows = chain(
+            scan_rows[header_index + 1:],
+            iterator
+        )
+
+        total_rows = 0
+        sampled_rows = []
+
+        # Stream through the data while retaining only the sample.
+        for row in remaining_rows:
+
+            if not any(
                 value is not None and str(value).strip()
                 for value in row
-            )
-        ]
+            ):
+                continue
 
-        total_rows = len(data_rows)
+            total_rows += 1
 
-        sampled_rows = data_rows[:self.sample_size]
+            if len(sampled_rows) < self.sample_size:
+                sampled_rows.append(row)
 
         columns = self.profile_columns(
             headers,
@@ -333,11 +370,13 @@ class SchemaProfiler:
 
             "rows_profiled": len(sampled_rows),
 
-            "duplicate_headers": list(set(duplicates)),
+            "null_statistics_scope": "SAMPLED_ROWS",
+
+            "duplicate_headers": duplicates,
 
             "has_duplicate_headers": bool(duplicates),
 
-            "columns": columns,
+            "columns": columns
 
         }
 
@@ -355,7 +394,6 @@ class SchemaProfiler:
         ) as file:
 
             sample = file.read(8192)
-
             file.seek(0)
 
             try:
@@ -364,26 +402,20 @@ class SchemaProfiler:
                     delimiters=",;\t|"
                 )
 
-                reader = csv.reader(
-                    file,
-                    dialect
-                )
+                reader = csv.reader(file, dialect)
 
             except csv.Error:
-
                 reader = csv.reader(file)
 
-            rows = list(reader)
-
-        return [
-            self.profile_sheet(
-                Path(file_path).name,
-                rows
-            )
-        ]
+            return [
+                self.profile_sheet(
+                    Path(file_path).name,
+                    reader
+                )
+            ]
 
     # --------------------------------------------------
-    # EXCEL PROFILING
+    # XLSX PROFILING
     # --------------------------------------------------
 
     def profile_excel(self, file_path):
@@ -414,7 +446,6 @@ class SchemaProfiler:
                 )
 
         finally:
-
             workbook.close()
 
         return results
@@ -438,10 +469,10 @@ class SchemaProfiler:
 
             for worksheet in workbook.sheets():
 
-                rows = [
+                rows = (
                     worksheet.row_values(index)
                     for index in range(worksheet.nrows)
-                ]
+                )
 
                 results.append(
                     self.profile_sheet(
@@ -451,7 +482,6 @@ class SchemaProfiler:
                 )
 
         finally:
-
             workbook.release_resources()
 
         return results
@@ -474,7 +504,7 @@ class SchemaProfiler:
 
             "status": "FAILED",
 
-            "worksheets": [],
+            "worksheets": []
 
         }
 
@@ -488,21 +518,15 @@ class SchemaProfiler:
 
             if extension == ".xlsx":
 
-                report["worksheets"] = self.profile_excel(
-                    path
-                )
+                report["worksheets"] = self.profile_excel(path)
 
             elif extension == ".xls":
 
-                report["worksheets"] = self.profile_xls(
-                    path
-                )
+                report["worksheets"] = self.profile_xls(path)
 
             elif extension == ".csv":
 
-                report["worksheets"] = self.profile_csv(
-                    path
-                )
+                report["worksheets"] = self.profile_csv(path)
 
             else:
 

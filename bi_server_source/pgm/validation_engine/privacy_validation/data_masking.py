@@ -1,12 +1,17 @@
-"""Mask sensitive values before they enter logs or reports."""
+"""Mask sensitive values and sanitize findings before reporting."""
 
 import re
+from copy import deepcopy
 
 
 class DataMasker:
+    RAW_VALUE_KEYS = {"value", "raw_value", "sample", "matched_text", "cell_value", "raw_sample"}
+
     def __init__(self, privacy_config=None):
         root = (privacy_config or {}).get("privacy_validation", privacy_config or {})
-        self.config = root.get("masking", {}) if isinstance(root, dict) else {}
+        self.root = root if isinstance(root, dict) else {}
+        self.config = self.root.get("masking", {})
+        self.audit = self.root.get("audit", {})
 
     @staticmethod
     def _digits(value):
@@ -19,25 +24,48 @@ class DataMasker:
         if not self.config.get("enabled", True):
             return "[REDACTED]"
         methods = self.config.get("masking_methods", {})
-        method = methods.get(str(field_type).upper(), methods.get("DEFAULT", {})).get("method", "FULL_MASK").upper()
-        if method == "PARTIAL_MASK":
-            field_type = field_type.upper()
-            if field_type == "EMAIL" and "@" in text:
-                local, domain = text.split("@", 1)
-                return (local[:1] + "***@" + domain) if local else "***@" + domain
-            if field_type == "PAN" and len(text) >= 4:
-                return text[:2] + "*" * (len(text) - 4) + text[-2:]
-            digits = self._digits(text)
-            if len(digits) >= 4:
-                return "*" * (len(digits) - 4) + digits[-4:]
-            return "*" * len(text)
-        return "[REDACTED]"
+        setting = methods.get(str(field_type).upper(), methods.get("DEFAULT", {}))
+        method = str(setting.get("method", "FULL_MASK")).upper() if isinstance(setting, dict) else "FULL_MASK"
+        if method != "PARTIAL_MASK":
+            return "[REDACTED]"
+        field_type = str(field_type).upper()
+        if field_type == "EMAIL" and "@" in text:
+            local, domain = text.split("@", 1)
+            return (local[:1] + "***@" + domain) if local else "***@" + domain
+        if field_type == "PAN" and len(text) >= 4:
+            return text[:2] + "*" * (len(text) - 4) + text[-2:]
+        digits = self._digits(text)
+        if len(digits) >= 4:
+            return "*" * (len(digits) - 4) + digits[-4:]
+        return "*" * len(text)
+
+    def sanitize(self, payload):
+        """Recursively remove raw-value fields; return a detached safe object."""
+        if isinstance(payload, dict):
+            result = {}
+            for key, value in payload.items():
+                if str(key).lower() in self.RAW_VALUE_KEYS:
+                    continue
+                result[key] = self.sanitize(value)
+            return result
+        if isinstance(payload, list):
+            return [self.sanitize(item) for item in payload]
+        if isinstance(payload, tuple):
+            return [self.sanitize(item) for item in payload]
+        return payload
 
     def mask_finding(self, finding):
-        """Return a safe copy; findings should never contain raw values."""
-        safe = dict(finding)
-        safe["location"] = dict(finding.get("location", {}))
-        safe["metadata"] = dict(finding.get("metadata", {}))
-        for key in ("value", "raw_value", "sample", "matched_text"):
-            safe["metadata"].pop(key, None)
+        """Return a safe copy suitable for logs and reports."""
+        safe = self.sanitize(deepcopy(finding))
+        if not isinstance(safe, dict):
+            return {}
+        if self.audit.get("store_raw_sensitive_values", False) is False:
+            safe.pop("raw_value", None)
         return safe
+
+    def mask_findings(self, findings):
+        return [self.mask_finding(item) for item in (findings or [])]
+
+    def sanitize_report(self, report):
+        """Sanitize an entire report/stage tree before it leaves the engine."""
+        return self.sanitize(report)

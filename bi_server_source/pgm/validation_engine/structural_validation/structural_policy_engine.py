@@ -123,4 +123,3 @@ def evaluate_findings(findings, policies=None):
         "reject_count": actions.count("REJECT"),
         "results": results
     }
-```

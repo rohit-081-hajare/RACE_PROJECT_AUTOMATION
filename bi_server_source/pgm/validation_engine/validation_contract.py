@@ -430,4 +430,3 @@ def create_validation_result(
         ).upper()
 
     return result
-```

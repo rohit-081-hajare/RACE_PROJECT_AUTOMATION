@@ -1,0 +1,60 @@
+# ==========================================================
+# RACE PROJECT AUTOMATION
+# Structural Validation Configuration
+# JIRA: RACEBI-1301
+# ==========================================================
+
+version: 1.0
+
+structural_validation:
+
+  enabled: true
+
+  file_detection:
+    enabled: true
+    supported_formats:
+      - xlsx
+      - xls
+      - csv
+      - avro
+      - py
+      - sas
+      - sql
+      - sh
+      - txt
+
+  file_integrity:
+    enabled: true
+    reject_corrupted_files: true
+    reject_empty_files: true
+
+  header_validation:
+    enabled: true
+    detect_headers: true
+    header_scan_limit: 20
+    reject_blank_headers: true
+    reject_duplicate_headers: true
+
+  column_detection:
+    enabled: true
+    dynamic_column_count: true
+    dynamic_column_names: true
+    automatic_schema_profiling: true
+
+  schema_validation:
+    enabled: true
+    schema_registry_required: true
+    detect_added_columns: true
+    detect_removed_columns: true
+    detect_modified_columns: true
+
+  schema_evolution:
+    enabled: true
+    new_columns: REVIEW
+    removed_mandatory_columns: REJECT
+    modified_schema: REVIEW
+
+  validation_behavior:
+    stop_on_file_corruption: true
+    stop_on_invalid_headers: true
+    generate_validation_report: true

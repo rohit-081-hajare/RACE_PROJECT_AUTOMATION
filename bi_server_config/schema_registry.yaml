@@ -1,0 +1,64 @@
+# ==========================================================
+# RACE PROJECT AUTOMATION
+# SCHEMA REGISTRY
+# JIRA: RACEBI-1301
+# ==========================================================
+
+version: "1.0"
+
+schema_registry:
+
+  enabled: true
+
+  registration:
+    automatic_profiling: true
+    require_approval: true
+    maintain_schema_versions: true
+
+  schema_comparison:
+
+    detect_new_columns: true
+    detect_missing_columns: true
+    detect_column_order_changes: true
+    detect_datatype_changes: true
+    detect_column_name_changes: true
+
+  schema_evolution:
+
+    new_columns:
+      action: REVIEW
+
+    missing_columns:
+      action: REVIEW
+
+    datatype_changes:
+      action: REVIEW
+
+    column_order_changes:
+      action: ALLOW
+
+  approval:
+
+    require_approval_for_new_schema: true
+    require_approval_for_schema_changes: true
+
+  datasets:
+
+    sample_employee_data:
+
+      status: APPROVED
+
+      schema:
+        worksheets:
+
+          - sheet_name: Sheet1
+
+            columns:
+
+              - column_position: 1
+                column_name: ID
+                inferred_datatype: INTEGER
+
+              - column_position: 2
+                column_name: Name
+                inferred_datatype: STRING

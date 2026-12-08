@@ -1,0 +1,150 @@
+# ==========================================================
+# RACE PROJECT AUTOMATION
+# DATA CLASSIFICATION RULES
+# JIRA: RACEBI-1301
+# ==========================================================
+
+version: "1.0"
+
+classification_rules:
+
+  enabled: true
+
+  # --------------------------------------------------------
+  # CLASSIFICATION LEVELS
+  # --------------------------------------------------------
+
+  levels:
+
+    PUBLIC:
+      priority: 1
+      description: Publicly accessible information
+      processing: ALLOW
+
+    INTERNAL:
+      priority: 2
+      description: Internal business information
+      processing: ALLOW_WITH_POLICY
+
+    CONFIDENTIAL:
+      priority: 3
+      description: Personal or business-sensitive information
+      processing: RESTRICTED_ACCESS
+
+    RESTRICTED:
+      priority: 4
+      description: Highly sensitive personal or financial information
+      processing: BLOCK_PENDING_APPROVAL
+
+
+  # --------------------------------------------------------
+  # DATA CATEGORY MAPPING
+  # --------------------------------------------------------
+
+  category_mapping:
+
+    personal_identifiers:
+      classification: RESTRICTED
+
+      fields:
+        - AADHAAR
+        - PAN
+        - PASSPORT
+        - VOTER_ID
+        - DRIVING_LICENSE
+
+    contact_information:
+      classification: CONFIDENTIAL
+
+      fields:
+        - EMAIL
+        - MOBILE_NUMBER
+        - PHONE_NUMBER
+        - ADDRESS
+
+    financial_information:
+      classification: RESTRICTED
+
+      fields:
+        - BANK_ACCOUNT
+        - IFSC
+        - UPI_ID
+        - CREDIT_CARD
+        - DEBIT_CARD
+        - ACCOUNT_BALANCE
+
+    employment_information:
+      classification: CONFIDENTIAL
+
+      fields:
+        - EMPLOYEE_ID
+        - SALARY
+        - DATE_OF_BIRTH
+        - AGE
+
+    general_information:
+      classification: INTERNAL
+
+
+  # --------------------------------------------------------
+  # MULTIPLE CLASSIFICATION HANDLING
+  # --------------------------------------------------------
+
+  classification_precedence:
+
+    enabled: true
+
+    strategy: HIGHEST_SENSITIVITY
+
+    order:
+      - PUBLIC
+      - INTERNAL
+      - CONFIDENTIAL
+      - RESTRICTED
+
+
+  # --------------------------------------------------------
+  # UNKNOWN DATA HANDLING
+  # --------------------------------------------------------
+
+  unknown_data:
+
+    classification: REVIEW
+
+    require_manual_review: true
+
+    allow_automatic_approval: false
+
+
+  # --------------------------------------------------------
+  # CLASSIFICATION ENFORCEMENT
+  # --------------------------------------------------------
+
+  enforcement:
+
+    classification_required: true
+
+    prevent_classification_downgrade: true
+
+    require_approval_for_downgrade: true
+
+    maintain_classification_history: true
+
+
+  # --------------------------------------------------------
+  # AUDIT SETTINGS
+  # --------------------------------------------------------
+
+  audit:
+
+    enabled: true
+
+    record_classification_changes: true
+
+    record_previous_classification: true
+
+    record_new_classification: true
+
+    record_approval_status: true
+
+    store_sensitive_values: false

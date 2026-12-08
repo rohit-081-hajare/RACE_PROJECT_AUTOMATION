@@ -31,6 +31,7 @@ structural_validation:
   header_validation:
     enabled: true
     detect_headers: true
+    header_scan_limit: 20
     reject_blank_headers: true
     reject_duplicate_headers: true
 

@@ -1,20 +1,17 @@
 """
+RACE Project Automation
 Dynamic Schema Profiler
 JIRA: RACEBI-1301
 
 Responsibilities:
+- XLSX, XLS and CSV profiling
 - Worksheet discovery
 - Configurable and heuristic header detection
 - Dynamic column discovery
 - Datatype inference
 - Sample-based null analysis
 - Duplicate header detection
-- Structural profiling
-
-Supported formats:
-- XLSX
-- XLS
-- CSV
+- Standardized schema profiling
 
 Privacy:
 - Raw cell values are never included in profiling reports.
@@ -30,6 +27,24 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from itertools import chain
 
+try:
+    from ..validation_contract import (
+        create_column_profile,
+        create_worksheet_profile,
+        create_schema_profile,
+        create_finding,
+    )
+except ImportError:
+    from validation_contract import (
+        create_column_profile,
+        create_worksheet_profile,
+        create_schema_profile,
+        create_finding,
+    )
+
+
+SUPPORTED_FORMATS = {".xlsx", ".xls", ".csv"}
+
 
 class SchemaProfiler:
 
@@ -39,21 +54,39 @@ class SchemaProfiler:
         header_scan_limit=20,
         header_row_number=None
     ):
-        if sample_size <= 0:
-            raise ValueError("sample_size must be positive.")
 
-        if header_scan_limit <= 0:
-            raise ValueError("header_scan_limit must be positive.")
+        if (
+            isinstance(sample_size, bool)
+            or not isinstance(sample_size, int)
+            or sample_size <= 0
+        ):
+            raise ValueError("sample_size must be a positive integer.")
 
-        if header_row_number is not None and header_row_number <= 0:
-            raise ValueError("header_row_number must be positive.")
+        if (
+            isinstance(header_scan_limit, bool)
+            or not isinstance(header_scan_limit, int)
+            or header_scan_limit <= 0
+        ):
+            raise ValueError(
+                "header_scan_limit must be a positive integer."
+            )
+
+        if header_row_number is not None:
+            if (
+                isinstance(header_row_number, bool)
+                or not isinstance(header_row_number, int)
+                or header_row_number <= 0
+            ):
+                raise ValueError(
+                    "header_row_number must be a positive integer."
+                )
 
         self.sample_size = sample_size
         self.header_scan_limit = header_scan_limit
         self.header_row_number = header_row_number
 
     # --------------------------------------------------
-    # DATATYPE DETECTION
+    # DATATYPE INFERENCE
     # --------------------------------------------------
 
     @staticmethod
@@ -74,7 +107,7 @@ class SchemaProfiler:
         if isinstance(value, int):
             return "INTEGER"
 
-        if isinstance(value, float):
+        if isinstance(value, (float, Decimal)):
             return "DECIMAL"
 
         text = str(value).strip()
@@ -119,6 +152,7 @@ class SchemaProfiler:
     def detect_header_row(self, rows):
 
         if self.header_row_number is not None:
+
             index = self.header_row_number - 1
 
             if index >= len(rows):
@@ -150,7 +184,8 @@ class SchemaProfiler:
                 continue
 
             text_count = sum(
-                1 for value in non_empty
+                1
+                for value in non_empty
                 if self.infer_datatype(value) == "STRING"
             )
 
@@ -264,66 +299,71 @@ class SchemaProfiler:
             else:
                 inferred_type = "MIXED"
 
-            results.append({
-
-                "column_position": index + 1,
-
-                "column_name": column_name,
-
-                "inferred_datatype": inferred_type,
-
-                "datatype_distribution": dict(observed_types),
-
-                "total_values_profiled": len(values),
-
-                "non_null_count": non_null,
-
-                "null_count": null_count,
-
-                "null_percentage": round(
-                    null_count / len(values) * 100, 2
-                ) if values else 0,
-
-                "is_empty_column": non_null == 0,
-
-                "has_mixed_datatypes": len(observed_types) > 1
-
-            })
+            results.append(
+                create_column_profile(
+                    column_position=index + 1,
+                    column_name=column_name,
+                    inferred_datatype=inferred_type,
+                    datatype_distribution=observed_types,
+                    total_values_profiled=len(values),
+                    non_null_count=non_null,
+                    null_count=null_count
+                )
+            )
 
         return results
 
     # --------------------------------------------------
-    # STREAMING STRUCTURAL PROFILING
+    # WORKSHEET PROFILING
     # --------------------------------------------------
 
     def profile_sheet(self, sheet_name, rows):
 
         iterator = iter(rows)
 
-        # Read only the bounded header-detection window.
+        scan_limit = self.header_scan_limit
+
+        if self.header_row_number is not None:
+            scan_limit = max(
+                scan_limit,
+                self.header_row_number
+            )
+
         scan_rows = []
 
-        for _ in range(self.header_scan_limit):
+        for _ in range(scan_limit):
+
             try:
                 scan_rows.append(next(iterator))
+
             except StopIteration:
                 break
 
         if not scan_rows:
-            return {
-                "sheet_name": sheet_name,
-                "status": "FAILED",
-                "message": "Empty worksheet."
-            }
+
+            return create_worksheet_profile(
+                sheet_name=sheet_name,
+                status="FAILED",
+                header_row_number=None,
+                total_columns=0,
+                total_data_rows=0,
+                rows_profiled=0,
+                message="Empty worksheet."
+            )
 
         header_index = self.detect_header_row(scan_rows)
 
         if header_index is None:
-            return {
-                "sheet_name": sheet_name,
-                "status": "FAILED",
-                "message": "Unable to identify header row."
-            }
+
+            return create_worksheet_profile(
+                sheet_name=sheet_name,
+                status="FAILED",
+                header_row_number=None,
+                total_columns=0,
+                total_data_rows=0,
+                rows_profiled=0,
+                message="Unable to identify header row."
+            )
 
         headers, duplicates = self.normalize_headers(
             scan_rows[header_index]
@@ -337,7 +377,6 @@ class SchemaProfiler:
         total_rows = 0
         sampled_rows = []
 
-        # Stream through the data while retaining only the sample.
         for row in remaining_rows:
 
             if not any(
@@ -356,29 +395,16 @@ class SchemaProfiler:
             sampled_rows
         )
 
-        return {
-
-            "sheet_name": sheet_name,
-
-            "status": "PASSED",
-
-            "header_row_number": header_index + 1,
-
-            "total_columns": len(headers),
-
-            "total_data_rows": total_rows,
-
-            "rows_profiled": len(sampled_rows),
-
-            "null_statistics_scope": "SAMPLED_ROWS",
-
-            "duplicate_headers": duplicates,
-
-            "has_duplicate_headers": bool(duplicates),
-
-            "columns": columns
-
-        }
+        return create_worksheet_profile(
+            sheet_name=sheet_name,
+            status="PASSED",
+            header_row_number=header_index + 1,
+            total_columns=len(headers),
+            total_data_rows=total_rows,
+            rows_profiled=len(sampled_rows),
+            columns=columns,
+            duplicate_headers=duplicates
+        )
 
     # --------------------------------------------------
     # CSV PROFILING
@@ -402,10 +428,14 @@ class SchemaProfiler:
                     delimiters=",;\t|"
                 )
 
-                reader = csv.reader(file, dialect)
-
             except csv.Error:
-                reader = csv.reader(file)
+                dialect = csv.excel
+
+            reader = csv.reader(
+                file,
+                dialect,
+                strict=True
+            )
 
             return [
                 self.profile_sheet(
@@ -459,7 +489,7 @@ class SchemaProfiler:
         import xlrd
 
         workbook = xlrd.open_workbook(
-            file_path,
+            str(file_path),
             on_demand=True
         )
 
@@ -492,71 +522,79 @@ class SchemaProfiler:
 
     def profile_file(self, file_path):
 
-        path = Path(file_path)
-
-        extension = path.suffix.lower()
-
-        report = {
-
-            "file_name": path.name,
-
-            "file_extension": extension,
-
-            "status": "FAILED",
-
-            "worksheets": []
-
-        }
+        path = Path(file_path).expanduser()
 
         if not path.exists() or not path.is_file():
 
-            report["message"] = "File does not exist."
+            return create_schema_profile(
+                file_name=path.name,
+                file_extension=path.suffix,
+                status="FAILED",
+                message="File does not exist or is not a regular file."
+            )
 
-            return report
+        extension = path.suffix.lower()
+
+        if extension not in SUPPORTED_FORMATS:
+
+            return create_schema_profile(
+                file_name=path.name,
+                file_extension=extension or "unknown",
+                status="FAILED",
+                message="Unsupported file format."
+            )
 
         try:
 
-            if extension == ".xlsx":
+            if path.stat().st_size == 0:
 
-                report["worksheets"] = self.profile_excel(path)
+                return create_schema_profile(
+                    file_name=path.name,
+                    file_extension=extension,
+                    status="FAILED",
+                    message="Empty file."
+                )
+
+            if extension == ".xlsx":
+                worksheets = self.profile_excel(path)
 
             elif extension == ".xls":
-
-                report["worksheets"] = self.profile_xls(path)
-
-            elif extension == ".csv":
-
-                report["worksheets"] = self.profile_csv(path)
+                worksheets = self.profile_xls(path)
 
             else:
+                worksheets = self.profile_csv(path)
 
-                report["message"] = "Unsupported file format."
-
-                return report
-
-            report["status"] = (
+            overall_status = (
                 "PASSED"
-                if report["worksheets"]
+                if worksheets
                 and all(
                     sheet["status"] == "PASSED"
-                    for sheet in report["worksheets"]
+                    for sheet in worksheets
                 )
                 else "FAILED"
             )
 
-        except Exception as error:
-
-            report["status"] = "FAILED"
-
-            report["message"] = (
-                f"Profiling failed: {type(error).__name__}"
+            return create_schema_profile(
+                file_name=path.name,
+                file_extension=extension,
+                worksheets=worksheets,
+                status=overall_status
             )
 
-        return report
+        except Exception as error:
+
+            return create_schema_profile(
+                file_name=path.name,
+                file_extension=extension,
+                status="FAILED",
+                message=(
+                    f"Profiling failed: {type(error).__name__}."
+                )
+            )
 
 
 # ------------------------------------------------------
-# MAIN EXECUTION
+# COMMAND LINE EXECUTION
 # ------------------------------------------------------
 
 if __name__ == "__main__":

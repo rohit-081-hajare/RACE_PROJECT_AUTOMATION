@@ -1,9 +1,20 @@
-name: RACE Sample File Detection
+name: RACE Structural and Privacy Validation
 
 on:
   push:
     paths:
-      - 'github-actions-demo/**'
+      - 'bi_server_config/**'
+      - 'bi_server_source/pgm/validation_engine/**'
+      - 'bi_server_race_load/**'
+      - 'requirements.txt'
+      - '.github/workflows/sample-file-check.yml'
+
+  pull_request:
+    paths:
+      - 'bi_server_config/**'
+      - 'bi_server_source/pgm/validation_engine/**'
+      - 'bi_server_race_load/**'
+      - 'requirements.txt'
       - '.github/workflows/sample-file-check.yml'
 
   workflow_dispatch:
@@ -12,56 +23,129 @@ permissions:
   contents: read
 
 jobs:
-  detect-file:
-    name: RACE CSV Validation
+  race-validation:
+
+    name: RACE Engine Validation
+
     runs-on: ubuntu-latest
 
     steps:
+
+      # ------------------------------------------------
+      # 1. Checkout repository
+      # ------------------------------------------------
+
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      # ------------------------------------------------
+      # 2. Setup Python
+      # ------------------------------------------------
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
+      # ------------------------------------------------
+      # 3. Install dependencies
+      # ------------------------------------------------
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # ------------------------------------------------
+      # 4. Display execution information
+      # ------------------------------------------------
+
       - name: Display Execution Information
         run: |
-          echo "========================================"
+          echo "=========================================="
           echo "RACE AUTOMATION STARTED"
-          echo "========================================"
+          echo "=========================================="
           echo "Repository: $GITHUB_REPOSITORY"
           echo "Branch: $GITHUB_REF_NAME"
           echo "Commit: $GITHUB_SHA"
           python --version
 
-      - name: Detect Uploaded Files
-        run: |
-          echo "Checking sample directory..."
-          ls -lah github-actions-demo/
+      # ------------------------------------------------
+      # 5. Verify required files
+      # ------------------------------------------------
 
-      - name: Verify Required Files
+      - name: Verify RACE Project Files
         run: |
-          test -f github-actions-demo/sample_employee.csv
-          test -f github-actions-demo/validate_sample.py
-          echo "Both required files are available."
+          test -f requirements.txt
+          test -f bi_server_race_load/sample_employee_data.xlsx
+          test -f bi_server_config/structural_rules.yaml
+          test -f bi_server_config/schema_registry.yaml
+          test -f bi_server_config/privacy_rules.yaml
+          test -f bi_server_config/classification_rules.yaml
+          test -f bi_server_source/pgm/validation_engine/validation_orchestrator.py
 
-      - name: Execute Python Validation
-        run: |
-          python -u github-actions-demo/validate_sample.py \
-            github-actions-demo/sample_employee.csv
+          echo "All required RACE files are available."
 
-      - name: Completion
-        if: success()
-        run: |
-          echo "========================================"
-          echo "RACE WORKFLOW COMPLETED SUCCESSFULLY"
-          echo "========================================"
+      # ------------------------------------------------
+      # 6. Execute actual RACE validation engine
+      # ------------------------------------------------
 
-      - name: Failure Notification
-        if: failure()
+      - name: Execute RACE Validation
+        id: validate
+        shell: bash
         run: |
-          echo "========================================"
-          echo "RACE WORKFLOW FAILED"
-          echo "Check the failed step logs."
-          echo "========================================"
+          set +e
+
+          python -u -m bi_server_source.pgm.validation_engine.validation_orchestrator \
+            bi_server_race_load/sample_employee_data.xlsx \
+            > race-validation-report.txt 2>&1
+
+          RACE_EXIT_CODE=$?
+
+          cat race-validation-report.txt
+
+          echo "RACE_EXIT_CODE=$RACE_EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+          echo "RACE validation execution completed with exit code: $RACE_EXIT_CODE"
+
+          exit 0
+
+      # ------------------------------------------------
+      # 7. Publish validation report
+      # ------------------------------------------------
+
+      - name: Upload RACE Validation Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: race-validation-report
+          path: race-validation-report.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+      # ------------------------------------------------
+      # 8. Enforce RACE validation decision
+      # ------------------------------------------------
+
+      - name: Evaluate RACE CI Result
+        if: always()
+        shell: bash
+        env:
+          RACE_EXIT_CODE: ${{ steps.validate.outputs.RACE_EXIT_CODE }}
+        run: |
+          echo "=========================================="
+          echo "RACE CI DECISION"
+          echo "=========================================="
+
+          if [[ "$RACE_EXIT_CODE" == "0" ]]; then
+            echo "RACE validation completed successfully."
+            exit 0
+
+          elif [[ "$RACE_EXIT_CODE" == "1" ]]; then
+            echo "RACE validation returned BLOCK, QUARANTINE or REJECT."
+            exit 1
+
+          else
+            echo "RACE validation execution failed."
+            exit 1
+          fi

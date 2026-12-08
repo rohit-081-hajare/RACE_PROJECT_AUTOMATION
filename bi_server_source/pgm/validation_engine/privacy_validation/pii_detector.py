@@ -13,7 +13,14 @@ PATTERNS = {
     "MOBILE_NUMBER": re.compile(r"(?<!\d)(?:\+?91[- ]?)?[6-9]\d{9}(?!\d)"),
     "PHONE_NUMBER": re.compile(r"(?<!\d)(?:\+?\d{1,3}[- ]?)?[0-9][0-9 -]{7,}[0-9](?!\d)"),
     "IFSC": re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b", re.I),
-    "UPI_ID": re.compile(r"\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b", re.I),
+
+    # UPI identifiers overlap syntactically with email addresses.
+    # Content detection therefore uses known payment handles.
+    "UPI_ID": re.compile(
+        r"\b[A-Z0-9._-]{2,}@(OKAXIS|OKHDFCBANK|OKICICI|OKSBI|YBL|PAYTM|APL|IBL|AXL|UPI|BHIM|GPay|PHONEPE)\b",
+        re.I,
+    ),
+
     "CREDIT_CARD": re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),
     "DEBIT_CARD": re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),
     "BANK_ACCOUNT": re.compile(r"(?<!\d)\d{9,18}(?!\d)"),
@@ -42,86 +49,166 @@ COLUMN_ALIASES = {
     "CUSTOMER_ID": ("customer_id", "cust_id", "client_id"),
 }
 
+
 class PIIDetector:
     def __init__(self, privacy_config=None):
-        root = (privacy_config or {}).get("privacy_validation", privacy_config or {})
+        root = (privacy_config or {}).get(
+            "privacy_validation", privacy_config or {}
+        )
         self.config = root.get("detection", {}) if isinstance(root, dict) else {}
         self.categories = root.get("sensitive_categories", {}) if isinstance(root, dict) else {}
-        self.minimum_confidence = float(self.config.get("minimum_detection_confidence", 0.85))
+        self.minimum_confidence = float(
+            self.config.get("minimum_detection_confidence", 0.85)
+        )
 
     @staticmethod
     def normalize_column(name):
-        return re.sub(r"[^a-z0-9]+", "_", str(name).strip().lower()).strip("_")
+        return re.sub(
+            r"[^a-z0-9]+", "_", str(name).strip().lower()
+        ).strip("_")
 
     def enabled_field_types(self):
-        """Return enabled field types with their category and allowed methods."""
         result = {}
+
         for category, settings in self.categories.items():
             if not isinstance(settings, dict) or not settings.get("enabled", False):
                 continue
-            methods = {str(method).upper() for method in settings.get(
-                "detection_methods", ("COLUMN_NAME", "PATTERN", "CONTENT")
-            )}
+
+            methods = {
+                str(method).upper()
+                for method in settings.get(
+                    "detection_methods",
+                    ("COLUMN_NAME", "PATTERN", "CONTENT"),
+                )
+            }
+
             for field_type in settings.get("fields", []):
                 result[str(field_type).upper()] = {
                     "category": category,
                     "methods": methods,
                 }
+
         return result
 
     def detect_column(self, column_name):
         normalized = self.normalize_column(column_name)
+
         for field_type, aliases in COLUMN_ALIASES.items():
-            if normalized in aliases or any(normalized.endswith("_" + alias) for alias in aliases):
+            if (
+                normalized in aliases
+                or any(normalized.endswith("_" + alias) for alias in aliases)
+            ):
                 field_config = self.enabled_field_types().get(field_type)
+
                 if field_config and "COLUMN_NAME" in field_config["methods"]:
-                    return {"field_type": field_type, "category": field_config["category"],
-                            "method": "COLUMN_NAME", "confidence": 0.99}
+                    return {
+                        "field_type": field_type,
+                        "category": field_config["category"],
+                        "method": "COLUMN_NAME",
+                        "confidence": 0.99,
+                    }
+
         return None
 
     @staticmethod
     def _luhn_valid(value):
         digits = re.sub(r"\D", "", str(value))
+
         if not 13 <= len(digits) <= 19:
             return False
+
         total = 0
         parity = len(digits) % 2
+
         for index, char in enumerate(digits):
             number = int(char)
+
             if index % 2 == parity:
                 number *= 2
+
                 if number > 9:
                     number -= 9
+
             total += number
+
         return total % 10 == 0
 
     def detect_value(self, value, enabled_types=None, column_name=None):
         if value is None:
             return []
+
         text = str(value).strip()
+
         if not text:
             return []
+
         enabled_types = enabled_types or self.enabled_field_types()
         detections = []
-        column_hit = self.detect_column(column_name) if column_name is not None else None
-        contextual_type = column_hit.get("field_type") if column_hit else None
+
+        column_hit = (
+            self.detect_column(column_name)
+            if column_name is not None
+            else None
+        )
+
+        contextual_type = (
+            column_hit.get("field_type") if column_hit else None
+        )
+
         for field_type, field_config in enabled_types.items():
-            if isinstance(field_config, str):  # Backward-compatible caller contract.
-                category, methods = field_config, {"PATTERN", "CONTENT"}
+            if isinstance(field_config, str):
+                category = field_config
+                methods = {"PATTERN", "CONTENT"}
             else:
                 category = field_config["category"]
                 methods = field_config["methods"]
+
             if "PATTERN" not in methods or "CONTENT" not in methods:
                 continue
-            if field_type in {"BANK_ACCOUNT", "CREDIT_CARD", "DEBIT_CARD", "PHONE_NUMBER"} and contextual_type != field_type:
+
+            if (
+                field_type in {
+                    "BANK_ACCOUNT",
+                    "CREDIT_CARD",
+                    "DEBIT_CARD",
+                    "PHONE_NUMBER",
+                }
+                and contextual_type != field_type
+            ):
                 continue
+
             pattern = PATTERNS.get(field_type)
             matched = bool(pattern and pattern.search(text))
+
+            if field_type == "UPI_ID" and contextual_type == "UPI_ID":
+                matched = matched or bool(
+                    re.fullmatch(
+                        r"[A-Z0-9._-]{2,}@[A-Z0-9.-]{2,}",
+                        text,
+                        re.I,
+                    )
+                )
+
             if field_type in {"CREDIT_CARD", "DEBIT_CARD"}:
                 matched = matched and self._luhn_valid(text)
+
             if matched:
-                confidence = 0.90 if field_type not in {"CREDIT_CARD", "DEBIT_CARD", "BANK_ACCOUNT"} else 0.86
+                confidence = (
+                    0.90
+                    if field_type not in {
+                        "CREDIT_CARD",
+                        "DEBIT_CARD",
+                        "BANK_ACCOUNT",
+                    }
+                    else 0.86
+                )
+
                 if confidence >= self.minimum_confidence:
-                    detections.append({"field_type": field_type, "category": category,
-                                       "method": "PATTERN", "confidence": confidence})
+                    detections.append({
+                        "field_type": field_type,
+                        "category": category,
+                        "method": "PATTERN",
+                        "confidence": confidence,
+                    })
+
         return detections

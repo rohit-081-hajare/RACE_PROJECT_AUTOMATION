@@ -1,4 +1,3 @@
-```python
 """
 Structural Policy Engine
 

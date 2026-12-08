@@ -17,6 +17,7 @@ Dependency:
 """
 
 from pathlib import Path
+from copy import deepcopy
 from threading import RLock
 from typing import Any, Dict, Optional
 
@@ -275,7 +276,7 @@ class ConfigLoader:
         with self._lock:
 
             if name in self._cache and not reload:
-                return self._cache[name]
+                return deepcopy(self._cache[name])
 
             path = self._resolve_config_path(
                 definition["filename"]
@@ -289,9 +290,9 @@ class ConfigLoader:
                 definition["filename"]
             )
 
-            self._cache[name] = config
+            self._cache[name] = deepcopy(config)
 
-            return config
+            return deepcopy(config)
 
     # --------------------------------------------------
     # LOAD ALL CONFIGURATIONS
@@ -299,19 +300,22 @@ class ConfigLoader:
 
     def load_all_configs(self, reload=False):
 
+        # Read and validate all files into a temporary mapping. Do not publish
+        # a partially refreshed cache if one configuration fails.
         loaded = {}
+        with self._lock:
+            for name, definition in self.CONFIG_FILES.items():
+                if name in self._cache and not reload:
+                    loaded[name] = deepcopy(self._cache[name])
+                    continue
+                path = self._resolve_config_path(definition["filename"])
+                config = self._read_yaml(path)
+                self._validate_config(config, definition, definition["filename"])
+                loaded[name] = config
 
-        # Load into a temporary dictionary first.
-        # Publish only after every configuration succeeds.
+            self._cache.update({key: deepcopy(value) for key, value in loaded.items()})
 
-        for name in self.CONFIG_FILES:
-
-            loaded[name] = self.load_config(
-                name,
-                reload=reload
-            )
-
-        return loaded
+        return deepcopy(loaded)
 
     # --------------------------------------------------
     # ACCESS CONFIGURATION SECTION
@@ -336,7 +340,7 @@ class ConfigLoader:
                 f"not found in {config_name}."
             )
 
-        return config[section_name]
+        return deepcopy(config[section_name])
 
     # --------------------------------------------------
     # CACHE MANAGEMENT

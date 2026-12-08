@@ -2,3 +2,4 @@ employee_id,employee_name,email,department
 101,John Smith,john@example.com,IT
 102,David Miller,david@example.com,Finance
 103,Robert Wilson,robert@example.com,HR
+104,Michael Brown,michael@example.com,Operations

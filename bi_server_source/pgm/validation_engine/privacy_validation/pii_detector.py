@@ -25,7 +25,7 @@ COLUMN_ALIASES = {
     "PASSPORT": ("passport", "passport_number"),
     "VOTER_ID": ("voter_id", "epic"),
     "DRIVING_LICENSE": ("driving_license", "license_number", "dl_number"),
-    "EMAIL": ("email", "email_id", "e_mail"),
+    "EMAIL": ("email", "email_id", "email_address", "e_mail"),
     "MOBILE_NUMBER": ("mobile", "mobile_number", "phone_mobile"),
     "PHONE_NUMBER": ("phone", "phone_number", "telephone"),
     "ADDRESS": ("address", "street", "postal_address"),
@@ -54,21 +54,28 @@ class PIIDetector:
         return re.sub(r"[^a-z0-9]+", "_", str(name).strip().lower()).strip("_")
 
     def enabled_field_types(self):
+        """Return enabled field types with their category and allowed methods."""
         result = {}
         for category, settings in self.categories.items():
             if not isinstance(settings, dict) or not settings.get("enabled", False):
                 continue
+            methods = {str(method).upper() for method in settings.get(
+                "detection_methods", ("COLUMN_NAME", "PATTERN", "CONTENT")
+            )}
             for field_type in settings.get("fields", []):
-                result[str(field_type).upper()] = category
+                result[str(field_type).upper()] = {
+                    "category": category,
+                    "methods": methods,
+                }
         return result
 
     def detect_column(self, column_name):
         normalized = self.normalize_column(column_name)
         for field_type, aliases in COLUMN_ALIASES.items():
             if normalized in aliases or any(normalized.endswith("_" + alias) for alias in aliases):
-                category = self.enabled_field_types().get(field_type)
-                if category:
-                    return {"field_type": field_type, "category": category,
+                field_config = self.enabled_field_types().get(field_type)
+                if field_config and "COLUMN_NAME" in field_config["methods"]:
+                    return {"field_type": field_type, "category": field_config["category"],
                             "method": "COLUMN_NAME", "confidence": 0.99}
         return None
 
@@ -98,7 +105,14 @@ class PIIDetector:
         detections = []
         column_hit = self.detect_column(column_name) if column_name is not None else None
         contextual_type = column_hit.get("field_type") if column_hit else None
-        for field_type, category in enabled_types.items():
+        for field_type, field_config in enabled_types.items():
+            if isinstance(field_config, str):  # Backward-compatible caller contract.
+                category, methods = field_config, {"PATTERN", "CONTENT"}
+            else:
+                category = field_config["category"]
+                methods = field_config["methods"]
+            if "PATTERN" not in methods or "CONTENT" not in methods:
+                continue
             if field_type in {"BANK_ACCOUNT", "CREDIT_CARD", "DEBIT_CARD", "PHONE_NUMBER"} and contextual_type != field_type:
                 continue
             pattern = PATTERNS.get(field_type)

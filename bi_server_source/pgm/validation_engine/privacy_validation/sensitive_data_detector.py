@@ -62,12 +62,11 @@ class SensitiveDataDetector:
 
         detection_cfg = self.config.get("detection", {})
         scan_content = (detection_cfg.get("content_based_detection", True)
-                        and detection_cfg.get("pattern_based_detection", True)
-                        and detection_cfg.get("automatic_sensitive_data_profiling", True))
+                        and detection_cfg.get("pattern_based_detection", True))
         enabled_types = self.detector.enabled_field_types()
         for sheet_name, rows in self._rows(path):
             iterator = iter(rows)
-            scan_limit = max(20, int(detection_cfg.get("header_scan_limit", 20)))
+            scan_limit = max(1, int(detection_cfg.get("header_scan_limit", 20)))
             scan_rows = []
             for _ in range(scan_limit):
                 try:

@@ -1,0 +1,53 @@
+name: RACE Sample File Detection
+
+on:
+  push:
+    paths:
+      - 'github-actions-demo/**'
+
+  workflow_dispatch:
+
+jobs:
+  detect-file:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Detect Uploaded Files
+        run: |
+          echo "================================"
+          echo "RACE AUTOMATION STARTED"
+          echo "================================"
+
+          echo "Checking sample directory..."
+
+          ls -lah github-actions-demo/
+
+      - name: Read Sample CSV
+        run: |
+          python -c "
+          import csv
+
+          path = 'github-actions-demo/sample_employee.csv'
+
+          with open(path, newline='', encoding='utf-8') as f:
+              rows = list(csv.DictReader(f))
+
+          print('File:', path)
+          print('Total Records:', len(rows))
+          print('Columns:', list(rows[0].keys()) if rows else [])
+          print('STATUS: FILE DETECTED SUCCESSFULLY')
+          "
+
+      - name: Completion
+        run: |
+          echo "================================"
+          echo "RACE WORKFLOW COMPLETED"
+          echo "================================"

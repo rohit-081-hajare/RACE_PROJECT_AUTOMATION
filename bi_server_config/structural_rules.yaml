@@ -16,6 +16,12 @@ structural_validation:
       - xlsx
       - xls
       - csv
+      - avro
+      - py
+      - sas
+      - sql
+      - sh
+      - txt
 
   file_integrity:
     enabled: true

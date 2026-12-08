@@ -17,6 +17,9 @@ try:
     from .structural_validation.schema_profiler import SchemaProfiler
     from .structural_validation.schema_comparator import compare_schemas
     from .structural_validation.structural_policy_engine import StructuralPolicyEngine
+    from .privacy_validation.sensitive_data_detector import SensitiveDataDetector
+    from .privacy_validation.privacy_policy_engine import PrivacyPolicyEngine
+    from .privacy_validation.data_masking import DataMasker
 except ImportError:  # Direct script/package execution compatibility
     from config_loader import ConfigLoader
     from validation_contract import create_finding, create_validation_result
@@ -26,6 +29,9 @@ except ImportError:  # Direct script/package execution compatibility
     from structural_validation.schema_profiler import SchemaProfiler
     from structural_validation.schema_comparator import compare_schemas
     from structural_validation.structural_policy_engine import StructuralPolicyEngine
+    from privacy_validation.sensitive_data_detector import SensitiveDataDetector
+    from privacy_validation.privacy_policy_engine import PrivacyPolicyEngine
+    from privacy_validation.data_masking import DataMasker
 
 
 TABULAR_EXTENSIONS = {".csv", ".xls", ".xlsx"}
@@ -44,11 +50,16 @@ class ValidationOrchestrator:
         self.configs = configs or self.config_loader.load_all_configs()
         if not isinstance(self.configs, dict):
             raise OrchestrationError("configs must be a dictionary.")
-        for required in ("structural_rules", "schema_registry"):
+        for required in ("structural_rules", "schema_registry", "privacy_rules", "classification_rules"):
             if required not in self.configs:
                 raise OrchestrationError(f"Missing configuration: {required}.")
         self.structural_config = self.configs["structural_rules"]
         self.registry_config = self.configs["schema_registry"]
+        self.privacy_config = self.configs["privacy_rules"]
+        self.classification_config = self.configs["classification_rules"]
+        self.privacy_detector = SensitiveDataDetector(self.privacy_config, self.classification_config)
+        self.privacy_policy_engine = PrivacyPolicyEngine(self.privacy_config, self.classification_config)
+        self.data_masker = DataMasker(self.privacy_config)
         self.policy_engine = StructuralPolicyEngine(
             config=self.structural_config
         )
@@ -94,18 +105,57 @@ class ValidationOrchestrator:
             findings=findings,
             file_name=path.name,
         )
+        combined_findings = list(policy_result["findings"])
+        privacy_result = stage_results.get("privacy_validation")
+        privacy_action = "ALLOW"
+        if isinstance(privacy_result, dict) and privacy_result.get("status") not in {"SKIPPED", None}:
+            privacy_policy = self.privacy_policy_engine.evaluate(privacy_result.get("findings", []))
+            privacy_result["findings"] = privacy_policy["findings"]
+            privacy_result["policy_summary"] = privacy_policy["summary"]
+            privacy_action = privacy_policy["overall_action"]
+            combined_findings.extend(privacy_policy["findings"])
+        precedence = {"ALLOW": 0, "REVIEW": 1, "QUARANTINE": 2, "BLOCK": 3, "REJECT": 4}
+        overall_action = max(
+            (policy_result["overall_action"], privacy_action),
+            key=lambda action: precedence.get(action, 0),
+        )
+        status = "PASSED" if overall_action == "ALLOW" else "REVIEW"
+        if overall_action in {"BLOCK", "QUARANTINE", "REJECT"}:
+            status = "FAILED"
         final = create_validation_result(
-            findings=policy_result["findings"],
-            overall_action=policy_result["overall_action"],
-            status=policy_result["status"],
+            findings=combined_findings,
+            overall_action=overall_action,
+            status=status,
             file_name=path.name,
-            validation_type="STRUCTURAL",
+            validation_type="STRUCTURAL_AND_PRIVACY",
         )
         final["stages"] = stage_results
+        final["privacy_summary"] = (privacy_result or {}).get("policy_summary", {})
         final["policy_summary"] = policy_result.get("policy_summary", {})
         if extra:
             final.update(extra)
         return final
+
+    def _run_privacy(self, path, stage_results, header_row_number=None):
+        privacy_root = self.privacy_config.get("privacy_validation", {})
+        if not privacy_root.get("enabled", True):
+            stage_results["privacy_validation"] = {"status": "SKIPPED", "findings": [],
+                                                    "reason": "Privacy validation is disabled."}
+            return
+        try:
+            stage_results["privacy_validation"] = self.privacy_detector.scan_file(
+                path, header_row_number=header_row_number
+            )
+        except Exception as exc:
+            failure = self._failure_finding(
+                "PRIVACY_ENGINE_FAILURE", "privacy_scan_failed",
+                "Privacy validation failed; processing is blocked by failure policy.",
+                {"error_type": type(exc).__name__},
+            )
+            failure["action"] = "BLOCK"
+            stage_results["privacy_validation"] = {
+                "status": "FAILED", "findings": [failure], "raw_values_stored": False,
+            }
 
     def validate_file(self, file_path, dataset_id=None, header_row_number=None):
         """Execute structural validation for one incoming file."""
@@ -149,6 +199,7 @@ class ValidationOrchestrator:
         if integrity.get("status") != "PASSED":
             return self._finalize(path, stage_results, findings)
 
+        self._run_privacy(path, stage_results, header_row_number)
         extension = path.suffix.lower()
         if extension not in TABULAR_EXTENSIONS:
             return self._finalize(

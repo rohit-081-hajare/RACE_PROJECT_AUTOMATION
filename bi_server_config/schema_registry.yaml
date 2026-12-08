@@ -42,4 +42,23 @@ schema_registry:
     require_approval_for_new_schema: true
     require_approval_for_schema_changes: true
 
-  datasets: {}
+  datasets:
+
+    sample_employee_data:
+
+      status: APPROVED
+
+      schema:
+        worksheets:
+
+          - sheet_name: Sheet1
+
+            columns:
+
+              - column_position: 1
+                column_name: ID
+                inferred_datatype: INTEGER
+
+              - column_position: 2
+                column_name: Name
+                inferred_datatype: STRING

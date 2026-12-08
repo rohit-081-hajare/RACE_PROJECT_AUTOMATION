@@ -4,11 +4,16 @@ on:
   push:
     paths:
       - 'github-actions-demo/**'
+      - '.github/workflows/sample-file-check.yml'
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   detect-file:
+    name: RACE CSV Validation
     runs-on: ubuntu-latest
 
     steps:
@@ -20,15 +25,43 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Display Execution Information
+        run: |
+          echo "========================================"
+          echo "RACE AUTOMATION STARTED"
+          echo "========================================"
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Branch: $GITHUB_REF_NAME"
+          echo "Commit: $GITHUB_SHA"
+          python --version
+
       - name: Detect Uploaded Files
         run: |
-          echo "RACE AUTOMATION STARTED"
+          echo "Checking sample directory..."
           ls -lah github-actions-demo/
+
+      - name: Verify Required Files
+        run: |
+          test -f github-actions-demo/sample_employee.csv
+          test -f github-actions-demo/validate_sample.py
+          echo "Both required files are available."
 
       - name: Execute Python Validation
         run: |
-          python github-actions-demo/validate_sample.py \
+          python -u github-actions-demo/validate_sample.py \
             github-actions-demo/sample_employee.csv
 
       - name: Completion
-        run: echo "RACE WORKFLOW COMPLETED"
+        if: success()
+        run: |
+          echo "========================================"
+          echo "RACE WORKFLOW COMPLETED SUCCESSFULLY"
+          echo "========================================"
+
+      - name: Failure Notification
+        if: failure()
+        run: |
+          echo "========================================"
+          echo "RACE WORKFLOW FAILED"
+          echo "Check the failed step logs."
+          echo "========================================"

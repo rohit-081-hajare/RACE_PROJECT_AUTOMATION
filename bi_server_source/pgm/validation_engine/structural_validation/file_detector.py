@@ -32,6 +32,11 @@ except ImportError:
     except ImportError:
         create_finding = None
 
+try:
+    from .text_file_utils import open_text_file, validate_text_file, detect_csv_delimiter
+except ImportError:
+    from text_file_utils import open_text_file, validate_text_file, detect_csv_delimiter
+
 
 FORMAT_FAMILIES = {
     ".xlsx": ("XLSX", "TABULAR"),
@@ -87,15 +92,17 @@ def _finding(code, finding_type, message, **metadata):
     }
 
 
-def _decode_text_sample(sample):
+def _inspect_csv(path):
+    file, _encoding = open_text_file(path, newline="")
+    with file:
+        sample = file.read(SAMPLE_BYTES)
+        if not sample.strip():
+            raise ValueError("CSV contains only whitespace.")
+        return detect_csv_delimiter(sample)
 
-    if sample.startswith((
-        codecs.BOM_UTF16_LE,
-        codecs.BOM_UTF16_BE
-    )):
-        return sample.decode("utf-16")
 
-    return sample.decode("utf-8-sig")
+def _inspect_text(path):
+    validate_text_file(path)
 
 
 def _configured_extensions(config):
@@ -160,60 +167,6 @@ def _inspect_xlsx(path):
             raise ValueError(
                 "Required XLSX workbook components are missing."
             )
-
-
-def _inspect_csv(path):
-
-    with path.open("rb") as stream:
-        sample = stream.read(SAMPLE_BYTES)
-
-    if not sample:
-        raise ValueError("CSV contains no content.")
-
-    if (
-        b"\x00" in sample
-        and not sample.startswith((
-            codecs.BOM_UTF16_LE,
-            codecs.BOM_UTF16_BE
-        ))
-    ):
-        raise ValueError("CSV may contain binary content.")
-
-    text = _decode_text_sample(sample)
-
-    if not text.strip():
-        raise ValueError("CSV contains only whitespace.")
-
-    try:
-        dialect = csv.Sniffer().sniff(
-            text,
-            delimiters=",;\t|"
-        )
-        return dialect.delimiter
-
-    except csv.Error:
-        # Single-column CSV files are valid.
-        return None
-
-
-def _inspect_text(path):
-
-    with path.open("rb") as stream:
-        sample = stream.read(SAMPLE_BYTES)
-
-    if not sample:
-        raise ValueError("File contains no content.")
-
-    if (
-        b"\x00" in sample
-        and not sample.startswith((
-            codecs.BOM_UTF16_LE,
-            codecs.BOM_UTF16_BE
-        ))
-    ):
-        raise ValueError("File may contain binary content.")
-
-    _decode_text_sample(sample)
 
 
 def _inspect_file(path, file_type):

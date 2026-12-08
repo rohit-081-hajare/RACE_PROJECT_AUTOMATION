@@ -71,6 +71,7 @@ DEFAULT_POLICIES = {
     "file_size_exceeded": "REJECT",
     "blank_header": "REJECT",
     "duplicate_header": "REJECT",
+    "header_validation_failed": "REJECT",
     "new_column": "REVIEW",
     "missing_column": "REVIEW",
     "missing_mandatory_column": "REJECT",
@@ -80,6 +81,7 @@ DEFAULT_POLICIES = {
     "duplicate_column": "REJECT",
     "missing_worksheet": "REVIEW",
     "new_worksheet": "REVIEW",
+    "schema_registry_missing": "REVIEW",
     "unknown_issue": "REJECT",
 }
 
@@ -108,7 +110,7 @@ FINDING_CODE_MAP = {
     "HEADER_BLANK_VALUE": "blank_header",
     "HEADER_DUPLICATE": "duplicate_header",
     "HEADER_DUPLICATE_VALUE": "duplicate_header",
-    "HEADER_VALIDATION_FAILED": "blank_header",
+    "HEADER_VALIDATION_FAILED": "header_validation_failed",
 
     # Schema comparison
     "SCHEMA_NEW_COLUMNS": "new_column",
@@ -119,6 +121,7 @@ FINDING_CODE_MAP = {
     "SCHEMA_COLUMN_NAME_CHANGED": "column_name_change",
     "SCHEMA_MISSING_WORKSHEETS": "missing_worksheet",
     "SCHEMA_NEW_WORKSHEETS": "new_worksheet",
+    "SCHEMA_REGISTRY_ENTRY_MISSING": "schema_registry_missing",
 }
 
 
@@ -138,6 +141,7 @@ FINDING_TYPE_MAP = {
     "blank_headers": "blank_header",
     "duplicate_header": "duplicate_header",
     "duplicate_headers": "duplicate_header",
+    "header_validation_failed": "header_validation_failed",
 
     # Schema comparison
     "new_column": "new_column",
@@ -152,6 +156,7 @@ FINDING_TYPE_MAP = {
     "duplicate_columns": "duplicate_column",
     "missing_worksheets": "missing_worksheet",
     "new_worksheets": "new_worksheet",
+    "schema_registry_missing": "schema_registry_missing",
 }
 
 
@@ -170,6 +175,7 @@ FILE_INTEGRITY_CATEGORIES = {
 HEADER_VALIDATION_CATEGORIES = {
     "blank_header",
     "duplicate_header",
+    "header_validation_failed",
 }
 
 SCHEMA_VALIDATION_CATEGORIES = {

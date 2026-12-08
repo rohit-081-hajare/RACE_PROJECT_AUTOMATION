@@ -28,6 +28,13 @@ from decimal import Decimal, InvalidOperation
 from itertools import chain
 
 try:
+    from .header_detection import detect_header_row as shared_detect_header_row
+    from .text_file_utils import open_text_file, validate_text_file, detect_csv_delimiter
+except ImportError:
+    from header_detection import detect_header_row as shared_detect_header_row
+    from text_file_utils import open_text_file, validate_text_file, detect_csv_delimiter
+
+try:
     from ..validation_contract import (
         create_column_profile,
         create_worksheet_profile,
@@ -150,68 +157,13 @@ class SchemaProfiler:
     # --------------------------------------------------
 
     def detect_header_row(self, rows):
-
-        if self.header_row_number is not None:
-
-            index = self.header_row_number - 1
-
-            if index >= len(rows):
-                return None
-
-            row = rows[index]
-
-            if not any(
-                value is not None and str(value).strip()
-                for value in row
-            ):
-                return None
-
-            return index
-
-        candidates = []
-
-        for index, row in enumerate(
-            rows[:self.header_scan_limit]
-        ):
-
-            non_empty = [
-                str(value).strip()
-                for value in row
-                if value is not None and str(value).strip()
-            ]
-
-            if not non_empty:
-                continue
-
-            text_count = sum(
-                1
-                for value in non_empty
-                if self.infer_datatype(value) == "STRING"
-            )
-
-            candidates.append({
-                "row_number": index + 1,
-                "non_empty": len(non_empty),
-                "text_count": text_count
-            })
-
-        if not candidates:
-            return None
-
-        candidates.sort(
-            key=lambda item: (
-                item["text_count"],
-                item["non_empty"]
-            ),
-            reverse=True
+        """Use the shared header-row detection algorithm."""
+        return shared_detect_header_row(
+            rows,
+            header_row_number=self.header_row_number,
+            scan_limit=self.header_scan_limit,
+            infer_datatype=self.infer_datatype,
         )
-
-        best = candidates[0]
-
-        if best["non_empty"] < 2 or best["text_count"] == 0:
-            return None
-
-        return best["row_number"] - 1
 
     # --------------------------------------------------
     # HEADER NORMALIZATION
@@ -412,28 +364,23 @@ class SchemaProfiler:
 
     def profile_csv(self, file_path):
 
-        with open(
+        encoding = validate_text_file(file_path)
+        file, _ = open_text_file(
             file_path,
-            "r",
-            encoding="utf-8-sig",
+            encoding=encoding,
             newline=""
-        ) as file:
+        )
+
+        with file:
 
             sample = file.read(8192)
             file.seek(0)
 
-            try:
-                dialect = csv.Sniffer().sniff(
-                    sample,
-                    delimiters=",;\t|"
-                )
-
-            except csv.Error:
-                dialect = csv.excel
+            delimiter = detect_csv_delimiter(sample)
 
             reader = csv.reader(
                 file,
-                dialect,
+                delimiter=delimiter,
                 strict=True
             )
 

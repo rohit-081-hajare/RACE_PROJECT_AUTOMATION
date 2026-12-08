@@ -41,6 +41,13 @@ try:
 except ImportError:
     from validation_contract import create_finding
 
+try:
+    from .text_file_utils import validate_text_file, open_text_file, detect_csv_delimiter
+    from .header_detection import detect_header_row
+except ImportError:
+    from text_file_utils import validate_text_file, open_text_file, detect_csv_delimiter
+    from header_detection import detect_header_row
+
 
 SUPPORTED_FORMATS = {
     ".xlsx": "XLSX",
@@ -77,98 +84,100 @@ def _finding(code, finding_type, message, metadata=None):
 
 
 def _read_text_file(path):
-
-    encodings = (
-        "utf-8-sig",
-        "utf-16",
-        "cp1252"
-    )
-
-    last_error = None
-
-    for encoding in encodings:
-
-        try:
-
-            with path.open(
-                "r",
-                encoding=encoding,
-                newline=""
-            ) as file:
-
-                for line in file:
-                    if "\x00" in line:
-                        raise IntegrityValidationError(
-                            "Unexpected null character in text file."
-                        )
-
-            return encoding
-
-        except UnicodeError as exc:
-            last_error = exc
-
-    raise IntegrityValidationError(
-        "Unable to decode file using supported text encodings."
-    ) from last_error
+    """Use the shared encoding policy used by all text-aware modules."""
+    return validate_text_file(path)
 
 
 def _validate_csv(path):
+    """
+    Validate CSV encoding and record widths.
+
+    Leading title/preamble rows are permitted. The same shared header-row
+    heuristic used by header_validator and schema_profiler establishes the
+    structural record width.
+    """
+    import itertools
 
     encoding = _read_text_file(path)
+    file, _ = open_text_file(path, encoding=encoding, newline="")
 
-    with path.open(
-        "r",
-        encoding=encoding,
-        newline=""
-    ) as file:
-
+    with file:
         sample = file.read(8192)
         file.seek(0)
 
-        try:
-            dialect = csv.Sniffer().sniff(
-                sample,
-                delimiters=",;\t|"
-            )
-        except csv.Error:
-            dialect = csv.excel
-
+        delimiter = detect_csv_delimiter(sample)
         reader = csv.reader(
             file,
-            dialect,
+            delimiter=delimiter,
             strict=True
         )
 
-        expected_columns = None
+        scan_rows = []
+        for _ in range(20):
+            try:
+                scan_rows.append(next(reader))
+            except StopIteration:
+                break
+
+        if not scan_rows:
+            raise IntegrityValidationError("CSV contains no records.")
+
+        header_index = detect_header_row(
+            scan_rows,
+            scan_limit=20
+        )
+
+        # If no automatic header can be inferred (e.g. one-column data),
+        # use the first non-empty record for structural width checking.
+        if header_index is None:
+            header_index = next(
+                (
+                    index for index, row in enumerate(scan_rows)
+                    if row and any(str(value).strip() for value in row)
+                ),
+                None
+            )
+
+        if header_index is None:
+            raise IntegrityValidationError(
+                "CSV contains no non-empty records."
+            )
+
+        expected_columns = len(scan_rows[header_index])
+        if expected_columns == 0:
+            raise IntegrityValidationError(
+                "CSV contains an empty header/data record."
+            )
+
+        remaining = itertools.chain(
+            scan_rows[header_index + 1:],
+            reader
+        )
 
         try:
+            for record_number, row in enumerate(
+                remaining,
+                start=header_index + 2
+            ):
+                if not row or not any(str(value).strip() for value in row):
+                    continue
 
-            for row_number, row in enumerate(reader, start=1):
-
-                if expected_columns is None:
-                    expected_columns = len(row)
-
-                    if expected_columns == 0:
-                        raise IntegrityValidationError(
-                            "CSV contains an empty first record."
-                        )
-
-                elif len(row) != expected_columns:
-
+                if len(row) != expected_columns:
                     raise IntegrityValidationError(
-                        f"Malformed CSV structure at record "
-                        f"{row_number}: inconsistent field count."
+                        "CSV record has an inconsistent field count "
+                        f"at record {record_number}."
                     )
 
         except csv.Error as exc:
-
             raise IntegrityValidationError(
                 "CSV parsing failed due to malformed structure."
             ) from exc
 
     return {
         "encoding": encoding,
-        "delimiter": getattr(dialect, "delimiter", ",")
+        "delimiter": delimiter,
+        "header_row_number": header_index + 1,
+        "column_count": expected_columns,
     }
 
 

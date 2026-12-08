@@ -1,0 +1,216 @@
+# ==========================================================
+# RACE PROJECT AUTOMATION
+# PRIVACY VALIDATION CONFIGURATION
+# JIRA: RACEBI-1301
+# ==========================================================
+
+version: "1.0"
+
+privacy_validation:
+
+  enabled: true
+
+  # --------------------------------------------------------
+  # DETECTION SETTINGS
+  # --------------------------------------------------------
+
+  detection:
+
+    header_based_detection: true
+    content_based_detection: true
+    pattern_based_detection: true
+    automatic_sensitive_data_profiling: true
+
+    scan_all_columns: true
+    scan_all_supported_sheets: true
+
+    minimum_detection_confidence: 0.85
+
+    unknown_classification: REVIEW
+
+
+  # --------------------------------------------------------
+  # SENSITIVE DATA CATEGORIES
+  # --------------------------------------------------------
+
+  sensitive_categories:
+
+    personal_identifiers:
+
+      enabled: true
+
+      fields:
+        - PAN
+        - AADHAAR
+        - PASSPORT
+        - VOTER_ID
+        - DRIVING_LICENSE
+
+      detection_methods:
+        - COLUMN_NAME
+        - PATTERN
+        - CONTENT
+
+
+    contact_information:
+
+      enabled: true
+
+      fields:
+        - EMAIL
+        - MOBILE_NUMBER
+        - PHONE_NUMBER
+        - ADDRESS
+
+      detection_methods:
+        - COLUMN_NAME
+        - PATTERN
+        - CONTENT
+
+
+    financial_information:
+
+      enabled: true
+
+      fields:
+        - BANK_ACCOUNT
+        - IFSC
+        - UPI_ID
+        - CREDIT_CARD
+        - DEBIT_CARD
+        - SALARY
+        - ACCOUNT_BALANCE
+
+      detection_methods:
+        - COLUMN_NAME
+        - PATTERN
+        - CONTENT
+
+
+    personal_information:
+
+      enabled: true
+
+      fields:
+        - DATE_OF_BIRTH
+        - AGE
+        - EMPLOYEE_ID
+        - CUSTOMER_ID
+
+      detection_methods:
+        - COLUMN_NAME
+        - CONTENT
+
+
+  # --------------------------------------------------------
+  # DATA CLASSIFICATION
+  # --------------------------------------------------------
+
+  classification:
+
+    levels:
+
+      PUBLIC:
+        description: Non-sensitive information
+
+      INTERNAL:
+        description: Internal business information
+
+      CONFIDENTIAL:
+        description: Personal and business-sensitive information
+
+      RESTRICTED:
+        description: Highly sensitive personal or financial information
+
+    default_classification: REVIEW
+
+    require_classification: true
+
+
+  # --------------------------------------------------------
+  # PRIVACY ENFORCEMENT
+  # --------------------------------------------------------
+
+  enforcement:
+
+    unauthorized_sensitive_data:
+      action: QUARANTINE
+
+    restricted_data:
+      action: BLOCK_PENDING_APPROVAL
+
+    unclassified_sensitive_data:
+      action: REVIEW
+
+    unknown_sensitive_data:
+      action: REVIEW
+
+    approved_sensitive_data:
+      action: ALLOW_WITH_POLICY
+
+
+  # --------------------------------------------------------
+  # DATA MASKING
+  # --------------------------------------------------------
+
+  masking:
+
+    enabled: true
+
+    mask_sensitive_values_in_logs: true
+    mask_sensitive_values_in_reports: true
+
+    masking_methods:
+
+      PAN:
+        method: PARTIAL_MASK
+
+      AADHAAR:
+        method: PARTIAL_MASK
+
+      MOBILE_NUMBER:
+        method: PARTIAL_MASK
+
+      EMAIL:
+        method: PARTIAL_MASK
+
+      BANK_ACCOUNT:
+        method: PARTIAL_MASK
+
+      CREDIT_CARD:
+        method: PARTIAL_MASK
+
+      DEFAULT:
+        method: FULL_MASK
+
+
+  # --------------------------------------------------------
+  # PRIVACY AUDIT
+  # --------------------------------------------------------
+
+  audit:
+
+    enabled: true
+
+    record_detection_category: true
+    record_column_name: true
+    record_classification: true
+    record_detection_method: true
+    record_validation_status: true
+
+    store_raw_sensitive_values: false
+
+    generate_privacy_report: true
+
+
+  # --------------------------------------------------------
+  # FAILURE HANDLING
+  # --------------------------------------------------------
+
+  failure_handling:
+
+    privacy_engine_failure: BLOCK
+    classification_failure: REVIEW
+    policy_violation: QUARANTINE
+
+    allow_processing_on_detection_failure: false

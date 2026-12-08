@@ -134,7 +134,9 @@ class ValidationOrchestrator:
         final["policy_summary"] = policy_result.get("policy_summary", {})
         if extra:
             final.update(extra)
-        return final
+        # Apply the configured privacy sanitizer to the complete response tree,
+        # including nested stage results and any future report fields.
+        return self.data_masker.sanitize_report(final)
 
     def _run_privacy(self, path, stage_results, header_row_number=None):
         privacy_root = self.privacy_config.get("privacy_validation", {})

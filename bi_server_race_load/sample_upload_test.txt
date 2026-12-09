@@ -1,0 +1,5 @@
+﻿RACE AUTOMATION TEST
+Test ID: RACE-TXT-001
+Dataset: Employee Sample
+Purpose: Verify local file upload and GitHub Actions automation.
+Created: 2026-12-09
